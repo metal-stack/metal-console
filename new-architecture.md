@@ -38,6 +38,7 @@ Defined in `metal-stack/api` as `proto/metalstack/infra/v2/console.proto` (branc
   - metal-console -> metal-bmc: `ConsoleData` (user input) and `TerminalSize` (resize)
 - Typed frames, no inner SSH connection between metal-console and metal-bmc anymore. `ConsoleData` is limited to 32KiB, larger writes are split. Terminal width/height are validated to `1..1000`.
 - Both rpcs require `INFRA_ROLE_EDITOR` and are `AUDITING_EXCLUDED`, the session stream carries keystrokes which may contain secrets.
+- metal-console accepts a metal-bmc token if it has `INFRA_ROLE_EDITOR` or was granted both ConsoleService methods as infra method permissions (how metal-roles creates metal-bmc tokens). It checks this through `MethodService.TokenScopedList`.
 - `ConsoleService` is excluded from the generated bundled clients because they all use the metal-apiserver base url. metal-bmc creates `infrav2connect.NewConsoleServiceClient` itself from a new `--console-url` setting.
 
 ### Authentication of metal-bmc

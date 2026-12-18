@@ -126,12 +126,46 @@ func newInfraTokenValidator(apiServerURL string) infraTokenValidator {
 			return connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("token validation failed: %w", err))
 		}
 
-		if resp.GetInfraRole() != apiv2.InfraRole_INFRA_ROLE_EDITOR {
-			return connect.NewError(connect.CodePermissionDenied, errors.New("token does not have infra editor role"))
+		if !allowsConsoleService(resp) {
+			return connect.NewError(connect.CodePermissionDenied, errors.New("token is not allowed to call the console service"))
 		}
 
 		return nil
 	}
+}
+
+// consoleServiceProcedures must all be granted to a token which acts as metal-bmc.
+var consoleServiceProcedures = []string{
+	infrav2connect.ConsoleServiceWaitForConsoleSessionProcedure,
+	infrav2connect.ConsoleServiceSessionProcedure,
+}
+
+// allowsConsoleService returns true if the token either has the infra editor role
+// or was granted all console service methods as infra permissions, which is how
+// metal-bmc tokens are usually created.
+func allowsConsoleService(resp *apiv2.MethodServiceTokenScopedListResponse) bool {
+	if resp.GetInfraRole() == apiv2.InfraRole_INFRA_ROLE_EDITOR {
+		return true
+	}
+
+	granted := map[string]bool{}
+	for _, p := range resp.GetPermissions() {
+		// infra permissions are not bound to a subject
+		if p.GetSubject() != "" && p.GetSubject() != "*" {
+			continue
+		}
+		for _, m := range p.GetMethods() {
+			granted[m] = true
+		}
+	}
+
+	for _, m := range consoleServiceProcedures {
+		if !granted[m] {
+			return false
+		}
+	}
+
+	return true
 }
 
 func bearerToken(ctx context.Context) string {

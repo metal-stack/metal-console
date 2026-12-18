@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	infrav2 "github.com/metal-stack/api/go/metalstack/infra/v2"
 	"github.com/metal-stack/api/go/metalstack/infra/v2/infrav2connect"
 	"github.com/stretchr/testify/require"
@@ -479,4 +480,67 @@ func TestSSHSessionViaStream(t *testing.T) {
 		defer cs.broker.mu.Unlock()
 		return len(cs.broker.active) == 0
 	}, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestAllowsConsoleService(t *testing.T) {
+	both := []string{
+		infrav2connect.ConsoleServiceWaitForConsoleSessionProcedure,
+		infrav2connect.ConsoleServiceSessionProcedure,
+	}
+
+	tests := []struct {
+		name string
+		resp *apiv2.MethodServiceTokenScopedListResponse
+		want bool
+	}{
+		{
+			name: "infra editor role",
+			resp: &apiv2.MethodServiceTokenScopedListResponse{InfraRole: apiv2.InfraRole_INFRA_ROLE_EDITOR.Enum()},
+			want: true,
+		},
+		{
+			name: "infra viewer role",
+			resp: &apiv2.MethodServiceTokenScopedListResponse{InfraRole: apiv2.InfraRole_INFRA_ROLE_VIEWER.Enum()},
+			want: false,
+		},
+		{
+			name: "infra method permissions",
+			resp: &apiv2.MethodServiceTokenScopedListResponse{Permissions: []*apiv2.MethodPermission{
+				{Subject: "", Methods: []string{"/metalstack.api.v2.TokenService/Refresh"}},
+				{Subject: "", Methods: append([]string{"/metalstack.infra.v2.BMCService/WaitForBMCCommand"}, both...)},
+			}},
+			want: true,
+		},
+		{
+			name: "wildcard subject",
+			resp: &apiv2.MethodServiceTokenScopedListResponse{Permissions: []*apiv2.MethodPermission{
+				{Subject: "*", Methods: both},
+			}},
+			want: true,
+		},
+		{
+			name: "only one console method",
+			resp: &apiv2.MethodServiceTokenScopedListResponse{Permissions: []*apiv2.MethodPermission{
+				{Subject: "", Methods: both[:1]},
+			}},
+			want: false,
+		},
+		{
+			name: "methods bound to a project",
+			resp: &apiv2.MethodServiceTokenScopedListResponse{Permissions: []*apiv2.MethodPermission{
+				{Subject: "some-project", Methods: both},
+			}},
+			want: false,
+		},
+		{
+			name: "no permissions",
+			resp: &apiv2.MethodServiceTokenScopedListResponse{},
+			want: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, allowsConsoleService(tt.resp))
+		})
+	}
 }
