@@ -54,7 +54,7 @@ func main() {
 		})
 	}
 
-	log.Info("metal-console", "version", v.V.String(), "port", spec.Port, "metal-apiserver", spec.MetalAPIServerURL)
+	log.Info("metal-console", "version", v.V.String(), "port", spec.Port, "grpc-port", spec.GRPCPort, "legacy-fallback", spec.LegacyFallback, "metal-apiserver", spec.MetalAPIServerURL)
 	if err := console.NewServer(log, spec).Run(); err != nil {
 		log.Error("unable to start console server", "error", err)
 		os.Exit(1)

@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
 
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
+	"github.com/metal-stack/api/go/metalstack/infra/v2/infrav2connect"
 	"github.com/metal-stack/metal-console/api"
 	ssh "github.com/tailscale/gliderssh"
+	"golang.org/x/sync/errgroup"
 
 	gossh "golang.org/x/crypto/ssh"
 )
@@ -21,6 +24,8 @@ type consoleServer struct {
 	log        *slog.Logger
 	spec       *Specification
 	createdAts *sync.Map
+	// broker keeps track of metal-bmc connected via ConsoleService streams.
+	broker *broker
 
 	// newMetal creates the metal adapter for a session. It is a field to allow
 	// test injection of a mock adapter.
@@ -36,14 +41,52 @@ func NewServer(log *slog.Logger, spec *Specification) *consoleServer {
 		log:        log,
 		spec:       spec,
 		createdAts: new(sync.Map),
+		broker:     newBroker(log, newInfraTokenValidator(spec.MetalAPIServerURL)),
 	}
 	cs.newMetal = newMetal
 	cs.connectMachine = cs.realConnectMachine
 	return cs
 }
 
-// Run starts ssh server and listen for console connections.
+// Run starts the ssh server for console connections of users and the connectrpc server for metal-bmc.
 func (cs *consoleServer) Run() error {
+	var g errgroup.Group
+	g.Go(cs.runSSH)
+	if cs.spec.GRPCPort > 0 {
+		g.Go(cs.runGRPC)
+	}
+	return g.Wait()
+}
+
+func (cs *consoleServer) runGRPC() error {
+	mux := http.NewServeMux()
+	mux.Handle(infrav2connect.NewConsoleServiceHandler(cs.broker))
+
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	protocols.SetHTTP2(true)
+	protocols.SetUnencryptedHTTP2(true)
+
+	s := &http.Server{
+		Addr:              fmt.Sprintf(":%d", cs.spec.GRPCPort),
+		Handler:           mux,
+		Protocols:         protocols,
+		ReadHeaderTimeout: 10 * time.Second,
+		HTTP2: &http.HTTP2Config{
+			// detect dead metal-bmc connections, also keeps idle session streams alive
+			SendPingTimeout: 30 * time.Second,
+			PingTimeout:     15 * time.Second,
+		},
+	}
+
+	cs.log.Info("starting connectrpc server for metal-bmc", "port", cs.spec.GRPCPort)
+	if err := s.ListenAndServe(); err != nil {
+		return fmt.Errorf("unable to start connectrpc listener %w", err)
+	}
+	return nil
+}
+
+func (cs *consoleServer) runSSH() error {
 	s := &ssh.Server{
 		Addr:    fmt.Sprintf(":%d", cs.spec.Port),
 		Handler: cs.sessionHandler,
@@ -66,6 +109,7 @@ func (cs *consoleServer) sessionHandler(s ssh.Session) {
 	var (
 		machineID      = s.User()
 		token, project = tokenAndProjectFromSessionEnv(s)
+		force          = forceFromSessionEnv(s)
 	)
 
 	metal, err := cs.newMetal(cs.log, token, project, *cs.spec)
@@ -116,6 +160,22 @@ func (cs *consoleServer) sessionHandler(s ssh.Session) {
 		return
 	}
 
+	if force && !isAdmin {
+		cs.exitSession(s, fmt.Errorf("only admins can take over a console session"))
+		return
+	}
+
+	if cs.broker != nil && cs.broker.hasPartition(machine.partition) {
+		cs.streamSession(s, machine, metal, isAdmin, force, tokenSubject(token))
+		return
+	}
+
+	if !cs.spec.LegacyFallback {
+		cs.log.Error("no metal-bmc connected for partition", "machineID", machineID, "partition", machine.partition)
+		cs.exitSession(s, fmt.Errorf("no metal-bmc connected for partition %s", machine.partition))
+		return
+	}
+
 	mgmtServiceAddresses := machine.managementServerAddresses
 	if len(mgmtServiceAddresses) == 0 {
 		cs.log.Error("failed to connect to management network, no management server address given")
@@ -140,7 +200,7 @@ func (cs *consoleServer) sessionHandler(s ssh.Session) {
 	if !isAdmin {
 		// check periodically if the session is still allowed.
 		// admins don't need to be disconnected from machines
-		go cs.terminateIfPublicKeysChanged(s, metal)
+		go cs.terminateIfPublicKeysChanged(s, metal, nil)
 	}
 
 	if err := sshSession.Start("bash"); err != nil {
@@ -169,13 +229,21 @@ func (cs *consoleServer) sessionHandler(s ssh.Session) {
 	cs.log.Info("session terminated, redirection stopped", "machineID", machineID)
 }
 
-func (cs *consoleServer) terminateIfPublicKeysChanged(s ssh.Session, metal metal) {
+// terminateIfPublicKeysChanged terminates the session if the machine allocation changed.
+// onTerminate is called with the reason before the session is exited, it may be nil.
+func (cs *consoleServer) terminateIfPublicKeysChanged(s ssh.Session, metal metal, onTerminate func(error)) {
 	machineID := s.User()
+	exitSession := func(s ssh.Session, err error) {
+		if onTerminate != nil {
+			onTerminate(err)
+		}
+		cs.exitSession(s, err)
+	}
 	createdAt, ok := cs.createdAts.Load(machineID)
 	if !ok {
 		_, _ = io.WriteString(s, "machine allocation not known, terminating console session\n")
 		cs.log.Info("machine allocation not known, terminating ssh session", "machineID", machineID)
-		cs.exitSession(s, fmt.Errorf("machine allocation not known, terminating ssh session"))
+		exitSession(s, fmt.Errorf("machine allocation not known, terminating ssh session"))
 		return
 	}
 
@@ -192,19 +260,19 @@ func (cs *consoleServer) terminateIfPublicKeysChanged(s ssh.Session, metal metal
 			m, err := metal.getMachine(s.Context(), machineID)
 			if err != nil {
 				cs.log.Error("unable to load machine", "machineID", machineID, "error", err)
-				cs.exitSession(s, fmt.Errorf("unable to load machine, terminating ssh session"))
+				exitSession(s, fmt.Errorf("unable to load machine, terminating ssh session"))
 				return
 			}
 			if !m.allocated {
 				_, _ = io.WriteString(s, "machine is not allocated anymore, terminating console session\n")
 				cs.log.Info("machine is not allocated anymore, terminating ssh session", "machineID", machineID)
-				cs.exitSession(s, fmt.Errorf("machine is not allocated anymore, terminating ssh session"))
+				exitSession(s, fmt.Errorf("machine is not allocated anymore, terminating ssh session"))
 				return
 			}
 			if createdAt != m.createdAt.String() {
 				_, _ = io.WriteString(s, "machine allocation changed, terminating console session\n")
 				cs.log.Info("machine allocation changed, terminating ssh session", "machineID", machineID, "old-ts", createdAt, "new-ts", m.createdAt.String())
-				cs.exitSession(s, fmt.Errorf("machine allocation changed, terminating ssh session"))
+				exitSession(s, fmt.Errorf("machine allocation changed, terminating ssh session"))
 				return
 			}
 		}
@@ -371,6 +439,15 @@ func (cs *consoleServer) noopPublicKeyHandler(ctx ssh.Context, publicKey ssh.Pub
 	machineID := ctx.User()
 	cs.log.Info("evaluating machine console access with public key access", "machineID", machineID)
 	return nil
+}
+
+func forceFromSessionEnv(s ssh.Session) bool {
+	for _, env := range s.Environ() {
+		if v, found := strings.CutPrefix(env, api.ForceEnv+"="); found {
+			return v == "true"
+		}
+	}
+	return false
 }
 
 func tokenAndProjectFromSessionEnv(s ssh.Session) (string, string) {

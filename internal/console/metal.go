@@ -13,6 +13,7 @@ import (
 type (
 	machine struct {
 		id                        string
+		partition                 string
 		role                      apiv2.MachineAllocationType
 		allocated                 bool
 		managementServerAddresses []string

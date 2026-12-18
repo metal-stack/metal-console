@@ -233,7 +233,7 @@ func consoleSSHServer(t *testing.T, cs *consoleServer) (addr string, cleanup fun
 
 func TestSSHSessionWithPrivateKeyAndTokenEnv(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	cs := NewServer(logger, &Specification{})
+	cs := NewServer(logger, &Specification{LegacyFallback: true})
 
 	mock := &mockMetal{}
 	cs.newMetal = func(_ *slog.Logger, token, project string, _ Specification) (metal, error) {
