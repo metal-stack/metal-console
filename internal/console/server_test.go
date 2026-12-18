@@ -320,7 +320,8 @@ func TestSSHSessionWithPrivateKeyAndTokenEnv(t *testing.T) {
 	// of what this test asserts.
 	_ = session.Close()
 	select {
-	case <-runDone:
+	case err := <-runDone:
+		t.Logf("session.Run returned after closing the session: %v", err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("session.Run did not return after closing the session")
 	}
