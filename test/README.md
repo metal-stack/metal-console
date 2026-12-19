@@ -57,6 +57,8 @@ The ssh port can be changed with `SSH_PORT` (default `2222`).
 `.shared` contains the generated tokens (`tokens/{admin,user,bmc,console}`), the user ssh key and the certificates.
 They are mounted read-only into the containers and kept across restarts, `make clean` removes them.
 
+The `integration-test` job in `.github/workflows/build.yaml` runs `make test` on every pull request and push to master. It checks out metal-bmc at `METAL_BMC_REF` into `.metal-bmc` and points `METAL_BMC_DIR` there.
+
 ## Limitations
 
 - The bmc is faked on the redfish and console level, the IPMI serial-over-lan protocol is not exercised.
