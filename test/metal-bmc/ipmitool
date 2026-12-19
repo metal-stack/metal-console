@@ -1,0 +1,4 @@
+#!/bin/sh
+# Fake ipmitool of the local console test environment, the fake bmc does not speak IPMI.
+# metal-bmc only uses it to deactivate serial-over-lan sessions.
+echo "fake ipmitool: $*" >&2

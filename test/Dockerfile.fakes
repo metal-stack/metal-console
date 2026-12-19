@@ -1,0 +1,11 @@
+# Fake metal-apiserver and fake bmc of the local console test environment, built from the metal-console repository root.
+FROM golang:1.27 AS builder
+WORKDIR /work
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -o /fakes ./test/fakes
+
+FROM gcr.io/distroless/static-debian13:nonroot
+COPY --from=builder /fakes /fakes
+ENTRYPOINT ["/fakes"]

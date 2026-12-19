@@ -1,0 +1,13 @@
+#!/bin/sh
+# Fake "virsh console <bmc address> --force" used by go-hal for boards of vendor Vagrant.
+# Acts as the serial console of a machine in the local console test environment:
+#   every line is echoed back with an "echo: " prefix
+#   "exit" ends the console session
+printf 'fake serial console of %s\r\n' "$2"
+while IFS= read -r line; do
+  line=$(printf '%s' "$line" | tr -d '\r')
+  case "$line" in
+    exit) printf 'bye\r\n'; exit 0 ;;
+    *) printf 'echo: %s\r\n' "$line" ;;
+  esac
+done
