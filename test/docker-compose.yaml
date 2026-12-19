@@ -1,0 +1,89 @@
+# Local test environment for console streams between metal-bmc and metal-console.
+# See README.md in this directory. Start with "make up", the shared files are created by "make init".
+name: metal-console-test
+
+x-shared: &shared
+  type: bind
+  source: ./.shared
+  target: /shared
+  read_only: true
+
+services:
+  fake-apiserver:
+    build:
+      context: ..
+      dockerfile: test/Dockerfile.fakes
+    image: metal-console-test/fakes
+    command: ["apiserver", "/shared"]
+    volumes:
+      - *shared
+
+  fake-bmc:
+    image: metal-console-test/fakes
+    depends_on:
+      - fake-apiserver # builds the image
+    command: ["bmc"]
+
+  nsqd:
+    # metal-bmc does not start without a nsqd connection, it is not used for console streams
+    image: nsqio/nsq:v1.3.0
+    command:
+      - /nsqd
+      - --tls-cert=/shared/pki/nsqd.pem
+      - --tls-key=/shared/pki/nsqd-key.pem
+      - --tls-root-ca-file=/shared/pki/ca.pem
+      - --tls-client-auth-policy=require-verify
+    volumes:
+      - *shared
+
+  metal-console:
+    build:
+      context: ..
+    image: metal-console-test/metal-console
+    environment:
+      METAL_CONSOLE_PORT: "2222"
+      METAL_CONSOLE_GRPC_PORT: "8080"
+      METAL_CONSOLE_LEGACY_FALLBACK: "false"
+      METAL_CONSOLE_PRIVATE_KEY_FILE: /shared/console/server-key
+      METAL_CONSOLE_PUBLIC_KEY_FILE: /shared/console/server-key.pub
+      METAL_CONSOLE_METAL_APISERVER_URL: http://fake-apiserver:8080
+      METAL_CONSOLE_TOKEN_FILE: /shared/tokens/console
+    ports:
+      - "127.0.0.1:${METAL_CONSOLE_SSH_PORT:-2222}:2222"
+      - "127.0.0.1:${METAL_CONSOLE_GRPC_PORT:-8080}:8080"
+    volumes:
+      - *shared
+    depends_on:
+      - fake-apiserver
+
+  metal-bmc:
+    build:
+      context: ./metal-bmc
+      additional_contexts:
+        # the metal-bmc checkout to build, defaults to a sibling of this repository
+        metal-bmc-src: ${METAL_BMC_DIR:-../../metal-bmc}
+    image: metal-console-test/metal-bmc
+    environment:
+      METAL_BMC_PARTITION_ID: partition-1
+      METAL_BMC_CONSOLE_URL: http://metal-console:8080
+      METAL_BMC_METAL_APISERVER_URL: http://fake-apiserver:8080
+      METAL_BMC_METAL_APISERVER_TOKEN_FILE: /shared/tokens/bmc
+      # legacy metal-api, not contacted in the test environment
+      METAL_BMC_METAL_API_URL: http://fake-apiserver:8080/metal
+      METAL_BMC_METAL_API_HMAC_KEY: unused
+      METAL_BMC_LEASE_FILE: /shared/dhcpd.leases
+      METAL_BMC_MQ_ADDRESS: nsqd:4150
+      METAL_BMC_MQ_CA_CERT_FILE: /shared/pki/ca.pem
+      METAL_BMC_MQ_CLIENT_CERT_FILE: /shared/pki/metal-bmc.pem
+      METAL_BMC_MQ_CLIENT_CERT_KEY_FILE: /shared/pki/metal-bmc-key.pem
+      METAL_BMC_CONSOLE_CA_CERT_FILE: /shared/pki/ca.pem
+      METAL_BMC_CONSOLE_CERT_FILE: /shared/pki/metal-bmc.pem
+      METAL_BMC_CONSOLE_KEY_FILE: /shared/pki/metal-bmc-key.pem
+    volumes:
+      - *shared
+    depends_on:
+      - fake-apiserver
+      - fake-bmc
+      - nsqd
+      - metal-console
+    restart: on-failure

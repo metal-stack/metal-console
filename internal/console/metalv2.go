@@ -84,6 +84,7 @@ func (m *metalv2) getMachine(ctx context.Context, machineID string) (*machine, e
 
 	return &machine{
 		id:                        ms.Uuid,
+		partition:                 pointer.SafeDeref(ms.Partition).Id,
 		role:                      pointer.SafeDeref(ms.Allocation).AllocationType,
 		allocated:                 ms.Allocation != nil,
 		managementServerAddresses: pointer.SafeDeref(ms.Partition).MgmtServiceAddresses,

@@ -36,6 +36,11 @@ All configuration options can be found in the implementation [internal/console/s
 | allocated firewall | end user         | no      | denied because only admins are allowed to connect to firewall                                                               |
 | allocated firewall | admin editor     | yes     | provided token is checked if it contains admin editor rights                                                                |
 
+## Local test environment
+
+[test/](test/README.md) contains a docker compose environment with metal-console, metal-bmc, a fake metal-apiserver and a fake bmc.
+It is used by the integration tests (`make -C test test`) and to try the console flow manually (`make -C test up console-admin`).
+
 ## TODO
 
 - If a second console access starts to same machine, kill existing one

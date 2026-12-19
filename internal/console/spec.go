@@ -16,6 +16,13 @@ type Specification struct {
 	// Port where to listen for ssh connections
 	Port int `default:"2222"`
 
+	// GRPCPort where to listen for connectrpc connections of metal-bmc, 0 disables it
+	GRPCPort int `default:"8080" envconfig:"grpc_port"`
+
+	// LegacyFallback enables dialing metal-bmc directly if no metal-bmc of the machine's partition is connected via stream.
+	// Will be removed together with the BMC mTLS settings.
+	LegacyFallback bool `default:"true" envconfig:"legacy_fallback"`
+
 	// SSH Keys
 	PrivateKeyFile string `default:"/certs/server-key.pem" envconfig:"private_key_file"`
 	PublicKeyFile  string `default:"/certs/server-key.pub" envconfig:"public_key_file"`
@@ -65,7 +72,11 @@ func (s *Specification) Parse() error {
 	}
 	s.privateKey = hostKey
 
-	// Parse BMC Certs
+	if !s.LegacyFallback {
+		return nil
+	}
+
+	// Parse BMC Certs, only required for the legacy connection
 
 	clientCert, err := tls.LoadX509KeyPair(s.BMCCertFile, s.BMCKeyFile)
 	if err != nil {

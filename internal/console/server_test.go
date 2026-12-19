@@ -233,7 +233,7 @@ func consoleSSHServer(t *testing.T, cs *consoleServer) (addr string, cleanup fun
 
 func TestSSHSessionWithPrivateKeyAndTokenEnv(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	cs := NewServer(logger, &Specification{})
+	cs := NewServer(logger, &Specification{LegacyFallback: true})
 
 	mock := &mockMetal{}
 	cs.newMetal = func(_ *slog.Logger, token, project string, _ Specification) (metal, error) {
@@ -320,7 +320,8 @@ func TestSSHSessionWithPrivateKeyAndTokenEnv(t *testing.T) {
 	// of what this test asserts.
 	_ = session.Close()
 	select {
-	case <-runDone:
+	case err := <-runDone:
+		t.Logf("session.Run returned after closing the session: %v", err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("session.Run did not return after closing the session")
 	}

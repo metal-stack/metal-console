@@ -78,6 +78,7 @@ func (m *metalv1) getMachine(ctx context.Context, machineID string) (*machine, e
 
 	return &machine{
 		id:                        pointer.SafeDeref(ms.ID),
+		partition:                 pointer.SafeDeref(pointer.SafeDeref(ms.Partition).ID),
 		role:                      role,
 		allocated:                 ms.Allocation != nil,
 		managementServerAddresses: []string{pointer.SafeDeref(ms.Partition).Mgmtserviceaddress},

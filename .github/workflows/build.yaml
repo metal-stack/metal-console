@@ -21,3 +21,36 @@ jobs:
     secrets: inherit
     with:
       build-command: make console
+
+  integration-test:
+    runs-on: ubuntu-latest
+    env:
+      # metal-bmc is built from source, switch to master once the console stream support is merged there
+      METAL_BMC_REF: console-stream
+      METAL_BMC_DIR: ${{ github.workspace }}/.metal-bmc
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Checkout metal-bmc
+        uses: actions/checkout@v7
+        with:
+          repository: metal-stack/metal-bmc
+          ref: ${{ env.METAL_BMC_REF }}
+          path: .metal-bmc
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: 'go.mod'
+
+      - name: Run integration tests
+        run: make -C test test
+
+      - name: Show container logs
+        if: failure()
+        run: docker compose -f test/docker-compose.yaml logs --no-color
+
+      - name: Stop environment
+        if: always()
+        run: make -C test down
